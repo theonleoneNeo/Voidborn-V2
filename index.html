@@ -1,0 +1,1193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Voidborn</title>
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<style>
+  /* === Retro 90s UI skin === */
+  :root{
+    --panel-bg:#c0c0c0;
+    --panel-accent:#000080;
+    --bevel-light:#fff;
+    --bevel-dark:#808080;
+    --font: "MS Sans Serif", Geneva, sans-serif;
+  }
+  html,body{height:100%;margin:0;font-family:var(--font);background:#00383b;color:#000;overflow:hidden}
+  #app{display:flex;height:100vh;width:100vw;align-items:stretch}
+  #simulation{flex:1;background:#000;position:relative;overflow:hidden}
+  canvas#mainCanvas{display:block;width:100%;height:100%;image-rendering:pixelated;cursor:grab}
+  canvas#mainCanvas:active{cursor:grabbing}
+  /* minimap */
+  #minimap{
+    position:absolute;right:10px;bottom:10px;
+    width:220px;height:160px;border:2px groove var(--bevel-dark);
+    background:rgba(0,0,0,0.35);backdrop-filter:contrast(0.9);
+    z-index:40;box-shadow:2px 2px 0 rgba(0,0,0,0.6);border-radius:3px;
+  }
+  #crtOverlay{
+    pointer-events:none;
+    position:absolute;left:0;top:0;right:0;bottom:0;
+    mix-blend-mode:overlay;opacity:0.45;z-index:50;
+  }
+
+  /* side UI */
+  #ui{
+    width:380px;padding:8px;background:var(--panel-bg);
+    border-left:3px outset var(--bevel-light);box-shadow:inset -2px -2px 4px var(--bevel-dark);
+    display:flex;flex-direction:column;gap:6px;overflow:auto;height:100vh;
+  }
+  header#title{
+    background:var(--panel-accent);color:#fff;padding:6px;border:2px groove var(--bevel-dark);
+    text-align:center;font-size:18px;margin:0 0 4px 0;
+  }
+
+  /* collapsible retro lists */
+  details{background:#e5e5e5;border:2px groove var(--bevel-dark);padding:6px;margin-bottom:6px}
+  details[open]{box-shadow:inset 2px 2px 0 rgba(0,0,0,0.1)}
+  summary{font-weight:bold;cursor:pointer;outline:none}
+  .statbox{background:#fff;border:1px inset var(--bevel-dark);padding:6px;margin:6px 0;font-size:12px;position:relative}
+  .stat{font-weight:bold;color:#d00}
+  .tooltip{
+    position:absolute;right:8px;top:8px;font-size:11px;padding:2px 6px;border-radius:4px;background:rgba(0,0,0,0.7);color:#fff;display:none;
+  }
+  .statbox:hover .tooltip{display:block}
+
+  /* event log */
+  #event-log{background:#fff;padding:6px;border:1px inset var(--bevel-dark);height:160px;overflow:auto;font-family:"Courier New",monospace;font-size:11px}
+  #major-events{background:#ffefc3;padding:6px;border:2px ridge #ff9900;height:110px;overflow:auto;font-family:"Courier New",monospace;font-size:12px}
+
+  /* buttons */
+  .btn{display:inline-block;padding:6px 8px;border:2px outset var(--bevel-light);background:#e0e0e0;font-weight:bold;cursor:pointer;margin:4px 4px 0 0}
+  .btn:active{border-style:inset}
+
+  /* tech tier banner */
+  #tier-banner{background:#222;color:#fff;padding:6px;text-align:center;font-weight:bold;border-radius:4px}
+
+  /* small legend */
+  .legend{display:flex;gap:6px;flex-wrap:wrap}
+  .legend .item{display:flex;align-items:center;gap:6px;font-size:12px}
+  .dot{width:12px;height:12px;border-radius:2px;border:1px solid #000;display:inline-block}
+
+  /* small text */
+  .muted{color:#333;font-size:12px}
+
+  /* god mode toolbar */
+  #god-mode{background:#e5e5e5;border:2px groove var(--bevel-dark);padding:6px;margin-bottom:6px}
+  #god-mode .btn{font-size:12px}
+  #observer-points{font-weight:bold;color:#00f;margin:6px 0}
+
+  /* responsiveness */
+  @media(max-width:900px){
+    #ui{width:320px}
+    #minimap{width:180px;height:120px}
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="simulation">
+    <canvas id="mainCanvas"></canvas>
+    <canvas id="minimap"></canvas>
+    <canvas id="crtOverlay"></canvas>
+  </div>
+
+  <div id="ui">
+    <header id="title">🕹️ Voidborn</header>
+
+    <div id="tier-banner">Tech Tier: <span id="tier-name">Pioneer</span> — <span id="tier-desc" class="muted">Small tools & curiosity</span></div>
+
+    <details open>
+      <summary>God Mode</summary>
+      <div id="god-mode">
+        <div id="observer-points">Observer Points: <span id="op-count">0</span></div>
+        <button id="spawn-calamity" class="btn">Spawn Calamity (50 OP)</button>
+        <button id="spawn-ufo" class="btn">UFO Boon (30 OP)</button>
+        <button id="fertility-zone" class="btn">Fertility Zone (20 OP)</button>
+        <button id="toggle-low-detail" class="btn">Toggle Low Detail</button>
+        <button id="save-game" class="btn">Save Game</button>
+        <button id="load-game" class="btn">Load Game</button>
+      </div>
+    </details>
+
+    <details open>
+      <summary>Colony Overview</summary>
+      <div class="statbox">Generation: <span id="gen" class="stat">0</span><div class="tooltip">Simulation ticks (higher = older)</div></div>
+      <div class="statbox">Universe Size: <span id="usize" class="stat">4000x3000</span></div>
+      <div class="statbox">Population: <span id="pop" class="stat">0</span><div class="tooltip">Total living NPCs</div></div>
+      <div class="statbox">Avg Energy: <span id="avg-energy" class="stat">0</span></div>
+      <div class="statbox">Resources: <span id="res-summary" class="stat">—</span></div>
+      <div class="statbox">Buildings: <span id="buildings-total" class="stat">0</span></div>
+    </details>
+
+    <details>
+      <summary>Buildings Overview</summary>
+      <div id="buildings-list" style="max-height:180px;overflow:auto"></div>
+    </details>
+
+    <details>
+      <summary>Factions & Leaders</summary>
+      <div id="faction-list" style="max-height:180px;overflow:auto"></div>
+      <div style="margin-top:6px">
+        <button id="spawn-faction" class="btn">Spawn Faction</button>
+        <button id="toggle-faction-colors" class="btn">Toggle Faction Colors</button>
+      </div>
+    </details>
+
+    <details open>
+      <summary>Major Events</summary>
+      <div id="major-events"></div>
+    </details>
+
+    <details>
+      <summary>Event Log (grouped)</summary>
+      <div id="event-log"></div>
+      <div style="margin-top:6px">
+        <button id="clear-log" class="btn">Clear</button>
+        <button id="pause-sim" class="btn">Pause</button>
+      </div>
+    </details>
+
+    <details>
+      <summary>Legend</summary>
+      <div class="legend" id="legendBox"></div>
+    </details>
+
+    <div style="margin-top:auto;font-size:12px" class="muted">Tips: drag canvas to pan, mousewheel to zoom. Click an NPC (nearby) for details (when zoomed).</div>
+  </div>
+</div>
+
+<script>
+/* =========================
+   Voidborn Upgraded — single-file
+   ========================= */
+
+const canvas = document.getElementById('mainCanvas');
+const ctx = canvas.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+
+const mini = document.getElementById('minimap');
+const miniCtx = mini.getContext('2d');
+
+const crt = document.getElementById('crtOverlay');
+const crtCtx = crt.getContext('2d');
+
+let w=0,h=0;
+function resizeAll(){
+  canvas.width = Math.max(300, window.innerWidth - 380);
+  canvas.height = window.innerHeight;
+  mini.width = Math.min(220, Math.floor(window.innerWidth*0.18));
+  mini.height = Math.min(160, Math.floor(window.innerHeight*0.12));
+  crt.width = canvas.width; crt.height = canvas.height;
+  w = canvas.width; h = canvas.height;
+}
+window.addEventListener('resize', resizeAll);
+resizeAll();
+
+/* ---------- simulation grid ---------- */
+let gridWidth = 4000, gridHeight = 3000, cellSize = 2;
+document.getElementById('usize').textContent = gridWidth + 'x' + gridHeight;
+
+/* camera and zoom */
+let cameraX = gridWidth/2, cameraY = gridHeight/2;
+let zoom = 1;
+const minZoom = 0.6, maxZoom = 20;
+let cameraShake = 0, shakeTimer = 0;
+
+/* panning */
+let dragging=false,lastX=0,lastY=0;
+canvas.addEventListener('mousedown',e=>{dragging=true;lastX=e.clientX;lastY=e.clientY;});
+window.addEventListener('mousemove',e=>{
+  if(dragging){ const dx=e.clientX-lastX, dy=e.clientY-lastY; cameraX -= dx/zoom; cameraY -= dy/zoom; lastX=e.clientX; lastY=e.clientY; clampCam(); }
+});
+window.addEventListener('mouseup',()=>dragging=false);
+
+/* zoom to mouse */
+canvas.addEventListener('wheel',e=>{
+  e.preventDefault();
+  const rect=canvas.getBoundingClientRect();
+  const mx=e.clientX-rect.left, my=e.clientY-rect.top;
+  const worldX = cameraX - (canvas.width/2 - mx)/zoom;
+  const worldY = cameraY - (canvas.height/2 - my)/zoom;
+  const delta = e.deltaY>0 ? -0.15 : 0.15;
+  const oldZoom = zoom;
+  zoom = Math.max(minZoom, Math.min(maxZoom, zoom + delta));
+  const factor = oldZoom/zoom;
+  cameraX = worldX + (cameraX - worldX)*factor;
+  cameraY = worldY + (cameraY - worldY)*factor;
+  clampCam();
+});
+
+/* click to inspect NPC or place influence zone */
+let placingFertilityZone = false;
+canvas.addEventListener('click', e => {
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+  const worldX = cameraX + (mx - canvas.width/2)/zoom;
+  const worldY = cameraY + (my - canvas.height/2)/zoom;
+  if (placingFertilityZone && observerPoints >= 20) {
+    fertilityZones.push({x: worldX, y: worldY, timer: 600}); // 10 seconds at 60fps
+    observerPoints -= 20;
+    updateUI();
+    pushEvent('god', `Fertility Zone placed at (${Math.floor(worldX)},${Math.floor(worldY)})`);
+    placingFertilityZone = false;
+    document.getElementById('fertility-zone').textContent = 'Fertility Zone (20 OP)';
+    return;
+  }
+  const nearby = getNearbyFromBuckets(npcBuckets, worldX, worldY, 10/zoom);
+  const closest = nearby.reduce((a, t) => {
+    const dist = Math.hypot(t.x - worldX, t.y - worldY);
+    return (!a || dist < a.dist) ? {t, dist} : a;
+  }, null);
+  if (closest && closest.dist < 10/zoom) {
+    alert(`NPC ${closest.t.name}: Trait=${closest.t.trait}, Faction=${closest.t.faction}, Energy=${closest.t.energy.toFixed(2)}`);
+  }
+});
+
+function clampCam(){
+  cameraX = Math.max(0, Math.min(gridWidth, cameraX));
+  cameraY = Math.max(0, Math.min(gridHeight, cameraY));
+}
+
+/* ---------- performance & spatial grid ---------- */
+const bucketSize = 160;
+function bucketKey(x,y){return `${Math.floor(x/bucketSize)}-${Math.floor(y/bucketSize)}`;}
+const npcBuckets = new Map();
+const resourceBuckets = new Map();
+const buildingBuckets = new Map();
+
+function addToBucket(buckets, ent){
+  const key = bucketKey(ent.x, ent.y);
+  if(!buckets.has(key)) buckets.set(key, []);
+  buckets.get(key).push(ent);
+}
+
+function removeFromBucket(buckets, ent, oldKey) {
+  if (buckets.has(oldKey)) {
+    const arr = buckets.get(oldKey);
+    const idx = arr.indexOf(ent);
+    if (idx !== -1) arr.splice(idx, 1);
+    if (arr.length === 0) buckets.delete(oldKey);
+  }
+}
+
+/* rebuild buckets for safety (rarely needed with incremental updates) */
+function rebuildBuckets(){
+  npcBuckets.clear(); resourceBuckets.clear(); buildingBuckets.clear();
+  npcs.forEach(t=>addToBucket(npcBuckets,t));
+  resources.forEach(r=>addToBucket(resourceBuckets,r));
+  buildings.forEach(b=>addToBucket(buildingBuckets,b));
+}
+
+/* get nearby entities by world pos + range (in world coords) */
+function getNearbyFromBuckets(buckets, x, y, range){
+  const keys=[];
+  const cx=Math.floor(x/bucketSize), cy=Math.floor(y/bucketSize);
+  const off = Math.ceil(range/bucketSize);
+  for(let i=-off;i<=off;i++) for(let j=-off;j<=off;j++) keys.push(`${cx+i}-${cy+j}`);
+  const ents=[];
+  keys.forEach(k=>{ if(buckets.has(k)) ents.push(...buckets.get(k)); });
+  return ents;
+}
+
+/* ---------- world data ---------- */
+let npcs = [], resources = [], buildings = [], events = [], majorEvents = [];
+let generation = 0;
+let idCounter = 0;
+let observerPoints = 50; // Starting observer points for god mode
+let lowDetailMode = false; // Performance toggle
+let fertilityZones = []; // Array for active fertility zones
+let particles = []; // Particle effects for animations
+let showFactionColors = false; // Toggle for faction territory overlay
+
+/* factions */
+let factions = [];
+function newFaction(name, colorHex){
+  const f = { id: 'F'+(factions.length+1), name, color: colorHex, members:0, leader: null, tech:0, relations: new Map() };
+  factions.forEach(existing => {
+    f.relations.set(existing.id, {ally: false, enemy: Math.random() < 0.2});
+    existing.relations.set(f.id, {ally: false, enemy: Math.random() < 0.2});
+  });
+  factions.push(f); return f;
+}
+
+/* resource types */ 
+const resourceTypes = ["energy","energy","mats","rare","culture","tech","exotic","artifact","gold","gem","diamond"];
+
+/* spawn resource optimized */
+function spawnResource(type=null,x=null,y=null){
+  const t = type || resourceTypes[Math.floor(Math.random()*resourceTypes.length)];
+  const r = {
+    id: 'R'+(Math.random()*1e9|0),
+    x: x!==null ? x : (Math.random()*gridWidth),
+    y: y!==null ? y : (Math.random()*gridHeight),
+    type: t,
+    amount: (["tech","exotic","artifact","gold","gem","diamond"].includes(t) ? (Math.floor(Math.random()*5)+1) : (Math.floor(Math.random()*20)+8))
+  };
+  if(["tech","exotic","artifact","gold","gem","diamond"].includes(r.type)){
+    r.x = (r.x + (Math.random()>0.5?gridWidth/4:-gridWidth/4) + gridWidth) % gridWidth;
+    r.y = (r.y + (Math.random()>0.5?gridHeight/4:-gridHeight/4) + gridHeight) % gridHeight;
+  }
+  resources.push(r); addToBucket(resourceBuckets,r);
+}
+
+/* start resources adaptive to world size */
+for(let i=0;i<9000;i++) spawnResource();
+
+/* building factory */
+function createBuilding(type,x,y,meta=null,factionId=null){
+  const b = { id:'B'+(Math.random()*1e9|0), type,x,y,timer:0,meta:meta||{},faction:factionId };
+  buildings.push(b); addToBucket(buildingBuckets,b);
+  // Add particle effect for building creation
+  for(let i=0;i<10;i++){
+    particles.push({
+      x: x + Math.random()*10-5,
+      y: y + Math.random()*10-5,
+      vx: Math.random()*2-1,
+      vy: Math.random()*2-1,
+      life: 60,
+      color: '#ffcc00',
+      size: 2
+    });
+  }
+  return b;
+}
+
+/* NPC factory */
+const traits = ["Builder","Scholar","Warrior","Artist","Collector","Mystic","Spy","Explorer","Trader","Inventor","Nomad"];
+function createNPC(parent=null,factionId=null){
+  const t = {
+    id: 'T'+(idCounter++),
+    x: parent ? (parent.x + (Math.random()*20-10) + gridWidth)%gridWidth : Math.random()*gridWidth,
+    y: parent ? (parent.y + (Math.random()*20-10) + gridHeight)%gridHeight : Math.random()*gridHeight,
+    energy: 200 + Math.random()*80,
+    mats: 0, rare:0, culture:0, coins:5, tech:0, exotic:0, artifacts:0,
+    trait: traits[Math.floor(Math.random()*traits.length)],
+    state: 'roam',
+    name: 'NPC-'+(idCounter+1000).toString(36).toUpperCase(),
+    birthGen: generation,
+    children:0, buildingsBuilt:0, glowTimer:0, faith:null, spaceship:false, travelDevice:false, faction: factionId || factions[0].id, legend: false,
+    targetX: null, targetY: null, travelProgress: 0
+  };
+  if(Math.random()<0.002) { t.legend = true; t.name = '☥' + t.name; t.trait = 'Legend'; }
+  npcs.push(t); addToBucket(npcBuckets,t); return t;
+}
+
+/* seed initial colony NPCs and buildings */
+const numStartingColonies = 4;
+const colonyNames = ['Dundies', 'Peculiars', 'Nuddies', 'Solzillas'];
+for(let col=0; col<numStartingColonies; col++){
+  const fname = colonyNames[col];
+  const color = (Math.random()*0xffffff|0).toString(16).padStart(6,'0');
+  const f = newFaction(fname, color);
+  const spawnX = Math.random() * gridWidth;
+  const spawnY = Math.random() * gridHeight;
+  const numFarms = col === 0 ? 5 : 3; // More farms for Dundies
+  for(let i=0;i<numFarms;i++) createBuilding('farm', spawnX + Math.random()*120-60, spawnY + Math.random()*120-60,{},f.id);
+  const numNPCs = col === 0 ? 120 : 80; // More NPCs for Dundies
+  for(let i=0;i<numNPCs;i++){ 
+    const t=createNPC(null,f.id); 
+    t.x = spawnX + Math.random()*600-300; 
+    t.y = spawnY + Math.random()*600-300; 
+    if(Math.random() < (col === 0 ? 0.5 : 0.3)) t.trait = 'Explorer'; // More explorers for Dundies
+    if (col === 0) { // Initial boost for Dundies NPCs
+      t.energy += 50;
+      t.mats += 2;
+      t.tech += 1;
+    }
+  }
+}
+
+/* ---------- grouped event log (throttled) ---------- */
+const eventQueue = [];
+const groupedEvents = [];
+function pushEvent(type, msg, pos=null){
+  const now = Date.now();
+  eventQueue.push({type,msg,pos, t:now});
+}
+function flushEventQueue(){
+  if(eventQueue.length===0) return;
+  const buckets = {};
+  eventQueue.forEach(e=>{
+    const key = e.type + '|' + (e.msg.length>60 ? e.msg.slice(0,40) + '...' : e.msg);
+    if(!buckets[key]) buckets[key] = {count:0, msgs:[], last:e.t, pos:e.pos};
+    buckets[key].count++; buckets[key].msgs.push(e.msg); buckets[key].last = Math.max(buckets[key].last,e.t);
+  });
+  Object.keys(buckets).forEach(k=>{
+    const b = buckets[k];
+    const primary = b.msgs[0];
+    const final = (b.count>1) ? `(${b.count}x) ${primary}` : primary;
+    groupedEvents.unshift(`Gen ${generation}: ${final}`);
+  });
+  while(groupedEvents.length>60) groupedEvents.pop();
+  eventQueue.length=0;
+  document.getElementById('event-log').innerHTML = groupedEvents.join('<br>');
+}
+
+/* periodically flush */
+setInterval(flushEventQueue, 900);
+
+/* ---------- gameplay variables ---------- */
+let rebuildCounter = 0;
+let lastRebuildAt = 0;
+
+/* tech tiers */
+const tiers = [
+  {name:'Pioneer',desc:'Basic tools & curiosity', threshold:0},
+  {name:'Industrial',desc:'Factories & primitives', threshold:500},
+  {name:'Advanced',desc:'Spacecraft & portals', threshold:2000},
+  {name:'Galactic',desc:'Star engines & wonders', threshold:8000}
+];
+let currentTier = tiers[0];
+
+function updateTier(){
+  const pop = npcs.length;
+  let tier = tiers[0];
+  for(let i=tiers.length-1;i>=0;i--) if(pop>=tiers[i].threshold) { tier=tiers[i]; break; }
+  if(tier.name !== currentTier.name){
+    currentTier = tier;
+    document.getElementById('tier-name').textContent = currentTier.name;
+    document.getElementById('tier-desc').textContent = currentTier.desc;
+    majorEvents.unshift(`Gen ${generation}: TECH TIER ADVANCED → ${currentTier.name}!`);
+    if(majorEvents.length>12) majorEvents.pop();
+    document.getElementById('major-events').innerHTML = majorEvents.join('<br>');
+    cameraShake = 5; shakeTimer = 30; // Camera shake on tier upgrade
+  }
+}
+
+/* ---------- game update loop ---------- */
+let prevPop = 0;
+function update(){
+  generation++;
+  // Earn observer points over time
+  if(generation % 60 === 0) observerPoints += 1;
+  // Update camera shake
+  if(shakeTimer > 0){
+    shakeTimer--;
+    cameraX += (Math.random() - 0.5) * cameraShake;
+    cameraY += (Math.random() - 0.5) * cameraShake;
+    clampCam();
+  }
+  // Staggered NPC updates
+  const group = generation % 3; // Update 1/3 of NPCs each frame
+  for(let i=0;i<npcs.length;i++){
+    if(i % 3 !== group) continue; // Skip NPCs not in this group
+    const t = npcs[i];
+    const isDundies = t.faction === 'F1'; // Dundies faction ID
+    t.energy -= 0.05 + Math.random()*0.02;
+
+    // Dundies energy bonus
+    if (isDundies) t.energy += 0.1;
+
+    // Handle space travel for explorers
+    if (t.trait === 'Explorer' && !t.spaceship && t.travelProgress > 0) {
+      t.travelProgress++;
+      if (t.travelProgress >= 100) {
+        // Arrived at target
+        t.x = t.targetX;
+        t.y = t.targetY;
+        t.targetX = null;
+        t.targetY = null;
+        t.travelProgress = 0;
+        pushEvent('travel', `${t.name} arrived at distant sector (${Math.floor(t.x)}, ${Math.floor(t.y)})!`);
+        // Chance to discover resources upon arrival
+        const discoverChance = isDundies ? 0.5 : 0.3;
+        if (Math.random() < discoverChance) {
+          spawnResource('exotic', t.x, t.y);
+          pushEvent('explore', `${t.name} discovered exotic resources in new sector!`);
+        }
+        // Chance to found outpost
+        if (t.mats > 15 && t.rare > 5 && Math.random() < (isDundies ? 0.04 : 0.02)) {
+          const fname = `Outpost-${idCounter++}`;
+          const color = (Math.random()*0xffffff|0).toString(16).padStart(6,'0');
+          const f = newFaction(fname, color);
+          t.faction = f.id;
+          createBuilding('farm', t.x + Math.random()*20-10, t.y + Math.random()*20-10, {}, f.id);
+          for(let j=0;j<3;j++){
+            const newT = createNPC(t, f.id);
+            newT.x = t.x + Math.random()*50-25;
+            newT.y = t.y + Math.random()*50-25;
+          }
+          pushEvent('colony', `${t.name} founded ${fname} in distant sector!`);
+          t.mats -= 15; t.rare -= 5;
+        }
+        continue; // Skip normal movement this turn
+      }
+      // While traveling, small energy drain
+      t.energy -= 0.1;
+      continue;
+    }
+
+    let moveRange = t.spaceship ? 12 : (t.travelDevice ? 8 : (t.trait==='Explorer'?6:1));
+    let dx = Math.floor(Math.random()*moveRange) - Math.floor(moveRange/2);
+    let dy = Math.floor(Math.random()*moveRange) - Math.floor(moveRange/2);
+
+    // Attraction to nearby buildings
+    const nearBuildings = getNearbyFromBuckets(buildingBuckets, t.x, t.y, 70);
+    nearBuildings.forEach(b=>{
+      dx += Math.sign(b.x - t.x)*0.08;
+      dy += Math.sign(b.y - t.y)*0.08;
+    });
+
+    // For explorers, occasional long-range target setting
+    if(t.trait === 'Explorer' && Math.random() < (isDundies ? 0.008 : 0.005) && !t.targetX) {
+      // Set a distant target
+      t.targetX = (t.x + (Math.random() - 0.5) * gridWidth * 0.8 + gridWidth) % gridWidth;
+      t.targetY = (t.y + (Math.random() - 0.5) * gridHeight * 0.8 + gridHeight) % gridHeight;
+      t.travelProgress = 1;
+      pushEvent('travel', `${t.name} embarked on space journey to (${Math.floor(t.targetX)}, ${Math.floor(t.targetY)})!`);
+      // Chance to gain spaceship if tech is high enough
+      const spaceshipChance = isDundies ? 0.2 : 0.1;
+      if (t.tech > 6 && Math.random() < spaceshipChance) {
+        t.spaceship = true;
+        t.tech -= 6;
+        pushEvent('build', `${t.name} upgraded to Spaceship during travel!`);
+      }
+    }
+
+    // Incremental bucket update for NPC movement
+    const oldKey = bucketKey(t.x, t.y);
+    t.x = (t.x + dx + gridWidth) % gridWidth;
+    t.y = (t.y + dy + gridHeight) % gridHeight;
+    const newKey = bucketKey(t.x, t.y);
+    if (oldKey !== newKey) {
+      removeFromBucket(npcBuckets, t, oldKey);
+      addToBucket(npcBuckets, t);
+    }
+
+    // Check for fertility zone effects
+    fertilityZones.forEach(z => {
+      if(Math.hypot(t.x - z.x, t.y - z.y) < 50 && Math.random() < 0.01){
+        t.energy += 10; // Boost energy for reproduction
+      }
+    });
+
+    const nearbyRes = getNearbyFromBuckets(resourceBuckets, t.x, t.y, 6);
+    nearbyRes.forEach(r=>{
+      if(r.amount<=0) return;
+      const dist = Math.hypot(t.x - r.x, t.y - r.y);
+      if(dist < 6){
+        if(r.type==='energy') t.energy += 12;
+        else if(r.type==='mats') t.mats += 1;
+        else if(r.type==='rare') t.rare += 1;
+        else if(r.type==='culture') t.culture += 1;
+        else if(r.type==='tech') t.tech += 1;
+        else if(r.type==='exotic') t.exotic += 1;
+        else if(r.type==='artifact') { t.artifacts += 1; t.culture += 2; }
+        else if(r.type==='gold'){ t.coins += 5; }
+        else if(r.type==='gem'){ t.rare += 2; }
+        else if(r.type==='diamond'){ t.rare += 3; }
+        r.amount--;
+        // Particle effect for resource gathering
+        for(let j=0;j<5;j++){
+          particles.push({
+            x: r.x, y: r.y,
+            vx: Math.random()*2-1,
+            vy: Math.random()*2-1,
+            life: 30,
+            color: '#ffff00',
+            size: 1
+          });
+        }
+        if(["artifact","gold","diamond","gem","exotic"].includes(r.type)){
+          pushEvent('find', `${t.name} found ${r.type}!`, {x:t.x,y:t.y});
+        }
+      }
+    });
+
+    const nearB = getNearbyFromBuckets(buildingBuckets, t.x, t.y, 12);
+    let nearFort=false, nearTemple=null;
+    for(const b of nearB){
+      const dist = Math.hypot(t.x-b.x, t.y-b.y);
+      if(dist<12){
+        if(b.type==='farm'){ t.energy += 0.4; if(Math.random()<0.002) pushEvent('social', `${t.name} shared a meal at a Farm.`); }
+        if(b.type==='mine'){ t.mats += 0.03; }
+        if(b.type==='temple'){ t.culture += 0.08; nearTemple = b; }
+        if(b.type==='fortress'){ t.energy += 0.08; nearFort = true; }
+        if(b.type==='market'){ t.coins += 0.05; }
+        if(b.type==='factory'){ t.tech += 0.02; if(t.tech>4 && Math.random()< (isDundies ? 0.008 : 0.004)){ t.spaceship=true; t.tech-=4; pushEvent('build', `${t.name} built a Spaceship!`); } }
+        if(b.type==='portal'){ t.exotic += 0.01; if(t.exotic>3 && Math.random()< (isDundies ? 0.02 : 0.01)){ t.travelDevice=true; t.exotic-=3; pushEvent('build', `${t.name} built a Travel Device!`); } }
+      }
+    }
+
+    if(nearTemple && !t.faith && Math.random()< (isDundies ? 0.008 : 0.004)){
+      t.faith = nearTemple.meta.faith || `Faith-${Math.floor(Math.random()*1000)}`;
+      pushEvent('faith', `${t.name} joined ${t.faith}`);
+    }
+
+    if(t.trait==='Scholar') t.culture += 0.02;
+    if(t.trait==='Warrior') t.energy += 0.02;
+    if(t.trait==='Inventor') t.tech += 0.015;
+    if(t.trait==='Trader') t.coins += 0.02;
+    if(t.trait==='Explorer') t.exotic += 0.005;
+
+    // Dundies trait bonuses doubled
+    if (isDundies) {
+      if(t.trait==='Scholar') t.culture += 0.02;
+      if(t.trait==='Warrior') t.energy += 0.02;
+      if(t.trait==='Inventor') t.tech += 0.015;
+      if(t.trait==='Trader') t.coins += 0.02;
+      if(t.trait==='Explorer') t.exotic += 0.005;
+    }
+
+    // Birth chance boosted for Dundies
+    const baseBirthChance = fertilityZones.some(z => Math.hypot(t.x-z.x, t.y-z.y)<50) ? 0.001 : 0.0002;
+    const birthChance = isDundies ? baseBirthChance * 2 : baseBirthChance;
+    if(t.energy>120 && Math.random()<birthChance){
+      const kid = createNPC(t, t.faction);
+      pushEvent('birth', `${t.name} gave birth to ${kid.name}`);
+      t.energy -= 60; t.children++;
+    }
+
+    // Build chance boosted for Dundies
+    const baseBuildChance = t.trait==='Builder'?0.012:0.004;
+    const buildChance = isDundies ? baseBuildChance * 2 : baseBuildChance;
+    if(t.mats>8 && t.rare>2 && Math.random() < buildChance){
+      const types = ['farm','mine','temple','fortress','market'];
+      if(t.tech>3) types.push('factory');
+      if(t.exotic>1) types.push('portal');
+      const type = types[Math.floor(Math.random()*types.length)];
+      createBuilding(type, t.x + Math.random()*8-4, t.y + Math.random()*8-4, {faith:t.faith}, t.faction);
+      t.mats -= 5; t.rare -= 2; t.buildingsBuilt++;
+      pushEvent('build', `${t.name} built a ${type}`);
+    }
+
+    if(t.trait === 'Explorer' && t.mats > 10 && t.rare > 3 && Math.random() < (isDundies ? 0.01 : 0.005)){
+      const nearbyB = getNearbyFromBuckets(buildingBuckets, t.x, t.y, 500);
+      if(nearbyB.length === 0){
+        const fname = `Outpost-${idCounter++}`;
+        const color = (Math.random()*0xffffff|0).toString(16).padStart(6,'0');
+        const f = newFaction(fname, color);
+        t.faction = f.id;
+        createBuilding('farm', t.x + Math.random()*20-10, t.y + Math.random()*20-10, {}, f.id);
+        for(let i=0;i<3;i++){
+          const newT = createNPC(t, f.id);
+          newT.x = t.x + Math.random()*50-25;
+          newT.y = t.y + Math.random()*50-25;
+        }
+        pushEvent('colony', `${t.name} founded ${fname} at (${Math.floor(t.x)},${Math.floor(t.y)})!`);
+        t.mats -= 10; t.rare -= 3;
+      }
+    }
+
+    if(t.trait === 'Explorer' && Math.random() < (isDundies ? 0.004 : 0.002)){
+      const eventType = Math.random() < 0.5 ? 'resource' : 'artifact';
+      if(eventType === 'resource'){
+        spawnResource('exotic', t.x + Math.random()*20-10, t.y + Math.random()*20-10);
+        pushEvent('explore', `${t.name} discovered exotic resources!`);
+      } else {
+        spawnResource('artifact', t.x + Math.random()*20-10, t.y + Math.random()*20-10);
+        pushEvent('explore', `${t.name} found an ancient artifact!`);
+      }
+    }
+
+    if(t.trait !== 'Explorer'){
+      const nearbyT = getNearbyFromBuckets(npcBuckets, t.x, t.y, 10);
+      for(const other of nearbyT){
+        if(other === t || other.faction === t.faction) continue;
+        const faction = factions.find(f => f.id === t.faction);
+        const conflictChance = isDundies ? 0.005 : 0.01; // Lower conflict chance for Dundies
+        if(faction.relations.get(other.faction)?.enemy && Math.random() < conflictChance){
+          t.energy -= 10; other.energy -= 10;
+          // Particle effect for conflict
+          for(let j=0;j<8;j++){
+            particles.push({
+              x: t.x, y: t.y,
+              vx: Math.random()*3-1.5,
+              vy: Math.random()*3-1.5,
+              life: 20,
+              color: '#ff4444',
+              size: 2
+            });
+          }
+          pushEvent('conflict', `${t.name} fought ${other.name}!`);
+        }
+      }
+    }
+
+    if(t.energy <= 0){ pushEvent('death', `${t.name} has passed away.`); t.dead=true; }
+    if(t.glowTimer>0) t.glowTimer--;
+  }
+
+  npcs = npcs.filter(t=>!t.dead);
+  buildings.forEach(b=>{ b.timer++; if(Math.random()<0.00005) { b.dead=true; pushEvent('decay', `A ${b.type} decayed.`); } });
+  buildings = buildings.filter(b=>!b.dead);
+  if(Math.random() < Math.min(0.6, 0.15 + npcs.length/5000) && resources.length < 10000){
+    if(buildings.length>0 && Math.random()<0.6){
+      const b = buildings[Math.floor(Math.random()*buildings.length)];
+      spawnResource(null, b.x + Math.random()*40-20, b.y + Math.random()*40-20);
+    } else spawnResource();
+  }
+  resources = resources.filter(r=>r.amount>0);
+
+  if(generation % 3500 === 0 && generation>0){
+    if(Math.random()<0.22){
+      const wx = Math.random()*gridWidth, wy = Math.random()*gridHeight;
+      createBuilding('wonder',wx,wy,{name:'Ancient Ruins'}, null);
+      majorEvents.unshift(`Gen ${generation}: ✨ Ancient Ruins discovered at (${Math.floor(wx)},${Math.floor(wy)})!`);
+      pushEvent('wonder', `A wonder appeared near (${Math.floor(wx)},${Math.floor(wy)})`);
+      cameraShake = 8; shakeTimer = 40; // Camera shake for wonder
+    } else {
+      if(Math.random()<0.5){
+        const loss = Math.max(1, Math.floor(npcs.length*0.12));
+        // Reduce loss for Dundies
+        const dundiesNpcs = npcs.filter(t => t.faction === 'F1');
+        const dundiesLoss = Math.max(0, Math.floor(dundiesNpcs.length * 0.06)); // Half loss for Dundies
+        let totalLoss = 0;
+        for(let i=0;i<loss;i++){
+          const idx = Math.floor(Math.random()*npcs.length);
+          if(npcs[idx] && npcs[idx].faction !== 'F1'){
+            npcs[idx].dead=true;
+            totalLoss++;
+          }
+        }
+        // Apply reduced loss to Dundies separately
+        for(let i=0;i<dundiesLoss;i++){
+          const dundiesIdx = Math.floor(Math.random()*dundiesNpcs.length);
+          if(dundiesNpcs[dundiesIdx]) {
+            const globalIdx = npcs.indexOf(dundiesNpcs[dundiesIdx]);
+            if(globalIdx !== -1) npcs[globalIdx].dead=true;
+            totalLoss++;
+          }
+        }
+        npcs = npcs.filter(t=>!t.dead);
+        majorEvents.unshift(`Gen ${generation}: *** BLACKHOLE DISASTER — ${totalLoss} lost ***`);
+        cameraShake = 10; shakeTimer = 50; // Camera shake for calamity
+      } else {
+        npcs.forEach(t=>{
+          if(Math.random()< (t.faction === 'F1' ? 0.25 : 0.15)){ t.mats+=5; t.tech+=2; }
+        });
+        majorEvents.unshift(`Gen ${generation}: UFO VISIT — tech & mats gifted!`);
+        cameraShake = 5; shakeTimer = 30;
+      }
+    }
+    if(majorEvents.length>10) majorEvents.pop();
+    document.getElementById('major-events').innerHTML = majorEvents.join('<br>');
+  }
+
+  if(Math.random() < 0.0007 || factions.length < 1){
+    const fname = ['Astra','Helion','Nyx','Orbis','Lumen','Kav','Dund','Vera'][Math.floor(Math.random()*8)] + '-' + (Math.random()*100|0);
+    const color = (Math.random()*0xffffff|0).toString(16).padStart(6,'0');
+    const f = newFaction(fname, color);
+    for(let i=0;i<Math.min(6, npcs.length); i++){
+      const t = npcs[Math.floor(Math.random()*npcs.length)];
+      if(t) t.faction = f.id;
+    }
+    pushEvent('faction', `A new faction ${fname} has emerged!`);
+  }
+
+  factions.forEach(f=>f.members = npcs.filter(t=>t.faction===f.id).length);
+  updateUI();
+  updateTier();
+  // Removed periodic full bucket rebuild
+  // rebuildCounter++; if(rebuildCounter > 40){ rebuildBuckets(); rebuildCounter = 0; }
+  generation%100===0 && flushEventQueue();
+}
+
+/* ---------- rendering ---------- */
+function worldToScreen(x,y){
+  const shakeX = shakeTimer > 0 ? (Math.random() - 0.5) * cameraShake : 0;
+  const shakeY = shakeTimer > 0 ? (Math.random() - 0.5) * cameraShake : 0;
+  const left = cameraX - canvas.width/(2*zoom) + shakeX;
+  const top = cameraY - canvas.height/(2*zoom) + shakeY;
+  return { sx: Math.round((x - left)*zoom), sy: Math.round((y - top)*zoom) };
+}
+
+function render(){
+  ctx.fillStyle = '#000'; ctx.fillRect(0,0,canvas.width,canvas.height);
+  const starCount = lowDetailMode ? 80 : 160;
+  ctx.fillStyle = '#001b1b';
+  for(let s=0;s<starCount;s++){
+    const sx = (s*37 + generation*0.02) % canvas.width;
+    const sy = (s*97 + (s%5)*3) % canvas.height;
+    ctx.fillRect(sx, sy, 1, 1);
+  }
+
+  const left = cameraX - canvas.width/(2*zoom);
+  const top = cameraY - canvas.height/(2*zoom);
+  const viewW = canvas.width/zoom, viewH = canvas.height/zoom;
+  const viewRange = Math.max(viewW, viewH)/2 + 120;
+
+  // Faction territory overlay
+  if(showFactionColors && !lowDetailMode){
+    factions.forEach(f => {
+      const factionBuildings = buildings.filter(b => b.faction === f.id);
+      factionBuildings.forEach(b => {
+        const {sx, sy} = worldToScreen(b.x, b.y);
+        ctx.fillStyle = `rgba(${parseInt(f.color.slice(0,2),16)},${parseInt(f.color.slice(2,4),16)},${parseInt(f.color.slice(4,6),16)},0.1)`;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 50*zoom, 0, Math.PI*2);
+        ctx.fill();
+      });
+    });
+  }
+
+  // Draw fertility zones
+  fertilityZones.forEach(z => {
+    const {sx, sy} = worldToScreen(z.x, z.y);
+    ctx.fillStyle = 'rgba(0,255,0,0.2)';
+    ctx.beginPath();
+    ctx.arc(sx, sy, 50*zoom, 0, Math.PI*2);
+    ctx.fill();
+  });
+
+  // Draw particles
+  particles = particles.filter(p => p.life > 0);
+  particles.forEach(p => {
+    const {sx, sy} = worldToScreen(p.x, p.y);
+    ctx.fillStyle = p.color;
+    ctx.fillRect(sx, sy, p.size, p.size);
+    p.x += p.vx; p.y += p.vy;
+    p.life--;
+  });
+
+  const nearbyResBuckets = getNearbyFromBuckets(resourceBuckets, cameraX, cameraY, viewRange);
+  const sampleRate = lowDetailMode && zoom < 2 ? Math.max(1, Math.floor(nearbyResBuckets.length/100)) : 1;
+  for(let i=0;i<nearbyResBuckets.length;i+=sampleRate){
+    const r = nearbyResBuckets[i];
+    if(r.x < left || r.x > left+viewW || r.y < top || r.y > top+viewH) continue;
+    const {sx,sy} = worldToScreen(r.x, r.y);
+    const map = {energy:'#ffff66', mats:'#ff88ff', rare:'#66ffff', culture:'#ff66aa', tech:'#66ff66', exotic:'#ff88cc', artifact:'#ffef66', gold:'#ffd700', gem:'#48d1cc', diamond:'#b9f2ff'};
+    ctx.fillStyle = map[r.type] || '#ddd';
+    const size = 2 + Math.min(3, Math.floor(r.amount/8));
+    ctx.fillRect(sx, sy, size, size);
+  }
+
+  const nearbyB = getNearbyFromBuckets(buildingBuckets, cameraX, cameraY, viewRange);
+  for(const b of nearbyB){
+    if(b.x < left || b.x > left+viewW || b.y < top || b.y > top+viewH) continue;
+    const {sx,sy} = worldToScreen(b.x, b.y);
+    const palette = {farm:'#00ff00', mine:'#888', temple:'#ffcc00', fortress:'#ff4444', market:'#00ccff', factory:'#a0a0a0', portal:'#4477ff', wonder:'#ff88ff'};
+    ctx.fillStyle = palette[b.type] || '#aaa';
+    if(b.type==='farm') ctx.fillRect(sx-4, sy-4, 9,9);
+    else if(b.type==='mine') { ctx.beginPath(); ctx.arc(sx,sy,5,0,Math.PI*2); ctx.fill(); }
+    else if(b.type==='temple'){ ctx.fillRect(sx-5,sy-5,11,11); ctx.fillStyle='#fff'; ctx.fillRect(sx-1,sy-6,3,3); }
+    else if(b.type==='fortress'){ ctx.fillRect(sx-6,sy-6,13,13); ctx.fillStyle='#000'; ctx.fillRect(sx-2,sy-2,5,5); }
+    else if(b.type==='market'){ ctx.fillRect(sx-7, sy-3, 14,6); ctx.fillStyle='#ffd700'; ctx.fillRect(sx-1, sy-1,2,2); }
+    else if(b.type==='factory'){ ctx.fillRect(sx-6,sy-6,12,12); ctx.fillStyle='#ff0'; ctx.fillRect(sx+3,sy-5,3,3); }
+    else if(b.type==='portal'){ ctx.beginPath(); ctx.arc(sx,sy,6,0,Math.PI*2); ctx.fill(); ctx.strokeStyle='#fff'; ctx.stroke(); }
+    else if(b.type==='wonder'){ ctx.fillRect(sx-8,sy-8,16,16); ctx.fillStyle='#fff'; ctx.fillRect(sx-2,sy-10,4,4); }
+  }
+
+  const nearbyT = getNearbyFromBuckets(npcBuckets, cameraX, cameraY, viewRange);
+  const throngSampleRate = lowDetailMode && zoom < 2 ? Math.max(1, Math.floor(nearbyT.length/200)) : 1;
+  for(let i=0;i<nearbyT.length;i+=throngSampleRate){
+    const t = nearbyT[i];
+    if(t.x < left || t.x > left+viewW || t.y < top || t.y > top+viewH) continue;
+    const {sx,sy} = worldToScreen(t.x, t.y);
+    const f = factions.find(ff => ff.id === t.faction);
+    const baseColor = f ? `#${f.color}` : '#ff0000';
+    if(t.legend){
+      ctx.fillStyle = '#fff'; ctx.fillRect(sx-2, sy-2, 8,8);
+      ctx.fillStyle = baseColor; ctx.fillRect(sx-1, sy-1, 6,6);
+    } else {
+      ctx.fillStyle = baseColor; ctx.fillRect(sx, sy, 4,6);
+    }
+    ctx.fillStyle = '#fff'; ctx.fillRect(sx, sy, 2,2); ctx.fillRect(sx+2, sy, 2,2);
+    if(t.trait==='Explorer'){ ctx.fillStyle='#00f'; ctx.fillRect(sx+1, sy+4, 2,2); }
+    if(t.spaceship){ ctx.strokeStyle='#0f0'; ctx.beginPath(); ctx.arc(sx+2, sy+3, 3,0,Math.PI*2); ctx.stroke(); }
+    if(t.glowTimer>0){ ctx.strokeStyle='rgba(255,255,120,0.6)'; ctx.beginPath(); ctx.arc(sx+2, sy+2, 6,0,Math.PI*2); ctx.stroke(); }
+    // Visual indicator for space travel
+    if (t.travelProgress > 0) {
+      ctx.strokeStyle = '#00ffff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(sx + 2, sy + 2, 4, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  renderMinimap();
+  renderCRT();
+}
+
+/* minimap rendering */
+let miniToggle=true;
+function renderMinimap(){
+  if(!miniToggle) return;
+  miniCtx.fillStyle = 'rgba(0,0,0,0.6)'; miniCtx.fillRect(0,0,mini.width,mini.height);
+  miniCtx.strokeStyle='#888'; miniCtx.strokeRect(0.5,0.5,mini.width-1,mini.height-1);
+  const sx = mini.width / gridWidth;
+  const sy = mini.height / gridHeight;
+  const sampleRate = lowDetailMode ? Math.max(1, Math.floor(resources.length/600)) : Math.max(1, Math.floor(resources.length/1200));
+  for(let i=0;i<resources.length;i+=sampleRate){
+    const r = resources[i];
+    miniCtx.fillStyle = '#666';
+    miniCtx.fillRect(r.x*sx, r.y*sy, 1,1);
+  }
+  for(let i=0;i<buildings.length;i+=Math.max(1,(buildings.length/600|0))){
+    const b = buildings[i];
+    const f = factions.find(ff => ff.id === b.faction);
+    miniCtx.fillStyle = f ? `#${f.color}` : '#ffcc00';
+    miniCtx.fillRect(b.x*sx, b.y*sy, 2,2);
+  }
+  for(let i=0;i<npcs.length;i+=Math.max(1,(npcs.length/1000|0))){
+    const t = npcs[i];
+    const f = factions.find(ff=>ff.id===t.faction);
+    miniCtx.fillStyle = f ? `#${f.color}` : '#ff0000';
+    miniCtx.fillRect(t.x*sx, t.y*sy, 2,2);
+  }
+  const left = cameraX - canvas.width/(2*zoom), top = cameraY - canvas.height/(2*zoom);
+  const viewW = canvas.width/zoom, viewH = canvas.height/zoom;
+  miniCtx.strokeStyle = '#fff'; miniCtx.lineWidth=1;
+  miniCtx.strokeRect(left*sx, top*sy, viewW*sx, viewH*sy);
+}
+
+/* CRT overlay drawing */
+function renderCRT(){
+  crtCtx.clearRect(0,0,crt.width,crt.height);
+  crtCtx.fillStyle = 'rgba(0,0,0,0.12)';
+  crtCtx.fillRect(0,0,crt.width,crt.height);
+  crtCtx.fillStyle = 'rgba(0,0,0,0.03)';
+  for(let y=0;y<crt.height;y+=3){
+    crtCtx.fillRect(0,y,crt.width,1);
+  }
+  crtCtx.strokeStyle = 'rgba(255,255,255,0.02)';
+  crtCtx.strokeRect(1,1,crt.width-2,crt.height-2);
+}
+
+/* ---------- UI / DOM updates ---------- */
+function updateUI(){
+  document.getElementById('gen').textContent = generation;
+  document.getElementById('pop').textContent = npcs.length;
+  const avgEnergy = npcs.length ? (npcs.reduce((a,b)=>a+b.energy,0)/npcs.length).toFixed(2) : 0;
+  document.getElementById('avg-energy').textContent = avgEnergy;
+  document.getElementById('op-count').textContent = observerPoints;
+  const totals = resources.reduce((acc,r)=>{ acc[r.type]=(acc[r.type]||0)+r.amount; return acc; }, {});
+  let summary = '';
+  ['energy','mats','rare','tech','exotic','artifact','gold'].forEach(k=>{
+    if(totals[k]) summary += `${k}:${totals[k]} `;
+  });
+  document.getElementById('res-summary').textContent = summary || '—';
+  document.getElementById('buildings-total').textContent = buildings.length;
+
+  const buildingCounts = buildings.reduce((acc, b) => { acc[b.type] = (acc[b.type] || 0) + 1; return acc; }, {});
+  const buildingsBox = document.getElementById('buildings-list');
+  buildingsBox.innerHTML = '';
+  Object.keys(buildingCounts).sort().forEach(type => {
+    const div = document.createElement('div');
+    div.className = 'statbox';
+    div.innerHTML = `<span style="text-transform:capitalize">${type}</span>: <span class="stat">${buildingCounts[type]}</span>`;
+    buildingsBox.appendChild(div);
+  });
+
+  const box = document.getElementById('faction-list');
+  box.innerHTML = '';
+  factions.forEach(f=>{
+    const div = document.createElement('div');
+    div.className = 'statbox';
+    const factionNpcs = npcs.filter(t => t.faction === f.id);
+    const factionPop = factionNpcs.length;
+    const factionAvgEnergy = factionPop ? (factionNpcs.reduce((a, t) => a + t.energy, 0) / factionPop).toFixed(2) : 0;
+    const factionBuildings = buildings.filter(b => b.faction === f.id).reduce((acc, b) => { acc[b.type] = (acc[b.type] || 0) + 1; return acc; }, {});
+    let buildingsSummary = '';
+    Object.keys(factionBuildings).sort().forEach(type => {
+      buildingsSummary += `${type}:${factionBuildings[type]} `;
+    });
+    div.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <div><span style="display:inline-block;width:12px;height:12px;background:#${f.color};margin-right:6px;border:1px solid #000"></span><strong>${f.name}</strong></div>
+        <div class="muted">${f.members}</div>
+      </div>
+      <div style="font-size:12px;margin-top:6px">
+        Leader: ${f.leader||'—'}<button data-id="${f.id}" class="btn" style="margin-left:6px">Select</button>
+      </div>
+      <div style="font-size:12px;margin-top:6px">
+        Population: <span class="stat">${factionPop}</span><br>
+        Avg Energy: <span class="stat">${factionAvgEnergy}</span><br>
+        Buildings: <span class="stat">${buildingsSummary || '—'}</span>
+      </div>`;
+    box.appendChild(div);
+    div.querySelector('button')?.addEventListener('click',()=>{ centerOnFaction(f.id); });
+  });
+
+  const legend = document.getElementById('legendBox');
+  legend.innerHTML = '';
+  const keys = [
+    ['Farm','#00ff00'],['Mine','#888'],['Temple','#ffcc00'],['Fortress','#ff4444'],
+    ['Market','#00ccff'],['Factory','#a0a0a0'],['Portal','#4477ff'],['Wonder','#ff88ff']
+  ];
+  keys.forEach(k=>{
+    const el = document.createElement('div'); el.className='item'; el.innerHTML=`<span class="dot" style="background:${k[1]};"></span>${k[0]}`; legend.appendChild(el);
+  });
+}
+
+/* center camera on a faction (first member) */
+function centerOnFaction(fid){
+  const t = npcs.find(tt=>tt.faction===fid);
+  if(t){ cameraX = t.x; cameraY = t.y; clampCam(); }
+}
+
+/* ---------- god mode events ---------- */
+function spawnCalamity(){
+  if(observerPoints < 50) return;
+  observerPoints -= 50;
+  const wx = cameraX, wy = cameraY;
+  const loss = Math.max(1, Math.floor(npcs.length*0.12));
+  // Reduce loss for Dundies
+  const dundiesNpcs = npcs.filter(t => t.faction === 'F1');
+  const dundiesLoss = Math.max(0, Math.floor(dundiesNpcs.length * 0.06)); // Half loss for Dundies
+  let totalLoss = 0;
+  for(let i=0;i<loss;i++){
+    const idx = Math.floor(Math.random()*npcs.length);
+    if(npcs[idx] && npcs[idx].faction !== 'F1'){
+      npcs[idx].dead=true;
+      totalLoss++;
+    }
+  }
+  // Apply reduced loss to Dundies separately
+  for(let i=0;i<dundiesLoss;i++){
+    const dundiesIdx = Math.floor(Math.random()*dundiesNpcs.length);
+    if(dundiesNpcs[dundiesIdx]) {
+      const globalIdx = npcs.indexOf(dundiesNpcs[dundiesIdx]);
+      if(globalIdx !== -1) npcs[globalIdx].dead=true;
+      totalLoss++;
+    }
+  }
+  npcs = npcs.filter(t=>!t.dead);
+  majorEvents.unshift(`Gen ${generation}: *** PLAYER-TRIGGERED BLACKHOLE — ${totalLoss} lost ***`);
+  pushEvent('god', `Calamity spawned at (${Math.floor(wx)},${Math.floor(wy)})`);
+  cameraShake = 12; shakeTimer = 60;
+  updateUI();
+}
+
+function spawnUFO(){
+  if(observerPoints < 30) return;
+  observerPoints -= 30;
+  npcs.forEach(t=>{
+    if(Math.random()< (t.faction === 'F1' ? 0.25 : 0.15)){ t.mats+=5; t.tech+=2; }
+  });
+  majorEvents.unshift(`Gen ${generation}: PLAYER-TRIGGERED UFO VISIT — tech & mats gifted!`);
+  pushEvent('god', `UFO boon triggered.`);
+  cameraShake = 5; shakeTimer = 30;
+  updateUI();
+}
+
+/* ---------- save/load game ---------- */
+function saveGame() {
+  const state = {
+    version: 1,
+    generation,
+    observerPoints,
+    lowDetailMode,
+    showFactionColors,
+    cameraX,
+    cameraY,
+    zoom,
+    npcs: npcs.map(t => ({ ...t })),
+    resources: resources.map(r => ({ ...r })),
+    buildings: buildings.map(b => ({ ...b, meta: { ...b.meta } })),
+    factions: factions.map(f => ({
+      ...f,
+      relations: Object.fromEntries(f.relations.entries())
+    })),
+    fertilityZones: fertilityZones.map(z => ({ ...z })),
+    particles: particles.map(p => ({ ...p })),
+    majorEvents: [...majorEvents],
+    groupedEvents: [...groupedEvents],
+    eventQueue: [...eventQueue]
+  };
+  localStorage.setItem('voidborn_save', JSON.stringify(state));
+  pushEvent('god', 'Game saved.');
+  alert('Game saved!');
+}
+
+function loadGame() {
+  const saved = localStorage.getItem('voidborn_save');
+  if (!saved) {
+    alert('No saved game found!');
+    return;
+  }
+  const state = JSON.parse(saved);
+  if (state.version !== 1) {
+    alert('Save version mismatch!');
+    return;
+  }
+  generation = state.generation;
+  observerPoints = state.observerPoints;
+  lowDetailMode = state.lowDetailMode;
+  showFactionColors = state.showFactionColors;
+  cameraX = state.cameraX;
+  cameraY = state.cameraY;
+  zoom = state.zoom;
+  npcs = state.npcs;
+  resources = state.resources;
+  buildings = state.buildings;
+  factions = state.factions.map(f => {
+    const relMap = new Map(Object.entries(f.relations));
+    return { ...f, relations: relMap };
+  });
+  fertilityZones = state.fertilityZones;
+  particles = state.particles || [];
+  majorEvents = state.majorEvents;
+  groupedEvents = state.groupedEvents;
+  eventQueue = state.eventQueue || [];
+  rebuildBuckets();
+  updateUI();
+  document.getElementById('major-events').innerHTML = majorEvents.join('<br>');
+  document.getElementById('event-log').innerHTML = groupedEvents.join('<br>');
+  pushEvent('god', 'Game loaded.');
+  alert('Game loaded!');
+}
+
+/* UI buttons */
+document.getElementById('spawn-faction').addEventListener('click',()=>{
+  const fname = prompt('Faction name?','NewFaction-'+(factions.length+1));
+  if(!fname) return;
+  const c = (Math.random()*0xffffff|0).toString(16).padStart(6,'0');
+  const f = newFaction(fname,c);
+  for(let i=0;i<6;i++){
+    const t = npcs[Math.floor(Math.random()*npcs.length)];
+    if(t) t.faction = f.id;
+  }
+  pushEvent('faction', `${fname} was formed.`);
+  rebuildBuckets();
+});
+
+document.getElementById('spawn-calamity').addEventListener('click', spawnCalamity);
+document.getElementById('spawn-ufo').addEventListener('click', spawnUFO);
+document.getElementById('fertility-zone').addEventListener('click',()=>{
+  if(observerPoints < 20) return;
+  placingFertilityZone = !placingFertilityZone;
+  document.getElementById('fertility-zone').textContent = placingFertilityZone ? 'Click to Place Zone' : 'Fertility Zone (20 OP)';
+});
+document.getElementById('toggle-low-detail').addEventListener('click',()=>{
+  lowDetailMode = !lowDetailMode;
+  document.getElementById('toggle-low-detail').textContent = lowDetailMode ? 'High Detail' : 'Low Detail';
+});
+document.getElementById('toggle-faction-colors').addEventListener('click',()=>{
+  showFactionColors = !showFactionColors;
+  miniToggle = showFactionColors;
+});
+
+let paused=false;
+document.getElementById('pause-sim').addEventListener('click',()=>{
+  paused = !paused; document.getElementById('pause-sim').textContent = paused ? 'Resume' : 'Pause';
+});
+
+document.getElementById('clear-log').addEventListener('click',()=>{ groupedEvents.length=0; document.getElementById('event-log').innerHTML=''; });
+
+document.getElementById('save-game').addEventListener('click', saveGame);
+document.getElementById('load-game').addEventListener('click', loadGame);
+
+/* ---------- main loop ---------- */
+let lastTime = performance.now();
+function frame(now){
+  const dt = now - lastTime;
+  lastTime = now;
+  if(!paused){
+    update();
+  }
+  render();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* initial UI update & buckets built */
+rebuildBuckets();
+updateUI();
+document.getElementById('major-events').innerHTML = majorEvents.join('<br>');
+
+</script>
+</body>
+</html>
